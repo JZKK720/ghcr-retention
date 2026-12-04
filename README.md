@@ -64,12 +64,41 @@ DELETE=true node scripts/ghcr-retention.mjs         # prune
 
 ## In CI
 
-Two scheduled workflows run weekly; both default to a dry run.
+Three workflows live here:
 
-| Workflow | What it prunes |
+| Workflow | Purpose |
 | --- | --- |
-| `ghcr-retention.yml` | container image versions |
-| `actions-artifact-retention.yml` | Actions artifacts |
+| `reusable-prune.yml` | `workflow_call` target — the one every publishing repo uses |
+| `actions-artifact-retention.yml` | scheduled sweep of Actions artifacts |
+| `ghcr-retention.yml` | manual/central sweep (disabled by default; needs a PAT to reach other repos) |
+
+### How a repository self-prunes (the normal path)
+
+Each publishing repository carries a five-line caller:
+
+```yaml
+name: ghcr retention
+on:
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+    inputs:
+      delete: { type: boolean, default: false }
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  pruner:
+    uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
+    with:
+      packages: my-package-name
+      delete: ${{ inputs.delete }}
+```
+
+No secret, no PAT, no cross-repo checkout — the called workflow's
+`GITHUB_TOKEN` inherits this repository's package admin.
 
 ### No PAT required for a repository's own packages
 
@@ -114,23 +143,12 @@ in the log.
 
 ### Wiring
 
-`reusable-prune.yml` is a `workflow_call` target — the cleanest form, when the
-calling repository can read this one:
-
-```yaml
-jobs:
-  publish:
-    # ... existing buildx push ...
-
-  retention:
-    needs: publish
-    uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
-    with:
-      packages: my-package-name
-```
-
-Cross-repository `uses:` cannot reach a **private** repo from a **public fork**
-(verified: `workflow was not found`). In that case vendor the script instead:
+`reusable-prune.yml` is a `workflow_call` target and this repository is public,
+so any of your repos can call it directly. Cross-repository `uses:` cannot reach
+a **private** repo from a **public fork** (verified: `workflow was not found`),
+which is why this repo is public and contains no secrets or credentials — only
+tooling and a public tag/digest history. If you ever need it private again,
+vendor the script instead:
 
 ```yaml
 permissions:
