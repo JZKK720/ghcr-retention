@@ -55,6 +55,7 @@ DELETE=true node scripts/ghcr-retention.mjs         # prune
 | `KEEP_WAVES` | `3` | stacks preserved per package |
 | `GRACE_HOURS` | `6` | never touch anything newer than cutoff |
 | `WAVE_GAP_MINUTES` | `30` | gap that separates two build stacks |
+| `MAX_VERSIONS_PER_PACKAGE` | `0` (off) | hard cap; survives a runaway single-stack burst |
 | `PROTECT_RELEASE_TAGS` | `true` | keep newest carrier of every release tag |
 | `ALWAYS_PROTECT_TAGS` | `latest` | tags that must always resolve |
 | `PROTECTED_DIGESTS` | – | comma-separated digests to pin |
@@ -86,11 +87,22 @@ Verified end to end with a plain App token and no personal access token:
 | Scenario | Result |
 | --- | --- |
 | throwaway package, 4 pushes, `keep-waves=2` | 20 versions → **6** |
-| `headroom` (real repo, real 216-version backlog) | 216 → **160**, 56 deleted |
+| `headroom-signatures` with `max-versions=24` | 39 → **24** |
+| 16 publishing repos, one sweep each | **41 versions** deleted, no PAT |
 
 `GET /user/packages` (listing *every* package) is still App-token-inaccessible
 — it answers `400 Invalid argument`. So an App token can only manage packages
 it already knows by name, which is exactly what a publish workflow does.
+
+### Why one package can resist
+
+`headroom` publishes ~20 tag names per push (`main`, `dev`, `slim`, `code-slim`,
+… ) and its CI once pushed continuously for 61 minutes. That is **one** stack of
+164 versions, so wave membership keeps it all. Two mitigations:
+
+- `protect-release-tags: false` — stop pinning one version per tag name.
+- `max-versions: 24` — hard cap, evicting an index and its platform children
+  together. Its floor is then ~24 tagged indexes × multi-arch children.
 
 ### The one case that still needs a PAT
 
