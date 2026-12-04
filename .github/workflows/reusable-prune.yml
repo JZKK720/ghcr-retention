@@ -39,6 +39,10 @@ on:
         description: 'Never touch versions newer than this many hours.'
         type: string
         default: '6'
+      max-versions:
+        description: 'Hard cap on surviving versions per package. 0 disables it.'
+        type: string
+        default: '0'
       delete:
         description: 'Delete for real. False reports only.'
         type: boolean
@@ -68,5 +72,6 @@ jobs:
           KEEP_WAVES: ${{ inputs.keep-waves }}
           PROTECT_RELEASE_TAGS: ${{ inputs.protect-release-tags }}
           GRACE_HOURS: ${{ inputs.grace-hours }}
+          MAX_VERSIONS_PER_PACKAGE: ${{ inputs.max-versions }}
           DELETE: ${{ inputs.delete }}
         run: node .ghcr-retention/scripts/ghcr-retention.mjs
