@@ -10,47 +10,37 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Publish a throwaway package with GITHUB_TOKEN
+      - name: Publish two DISTINCT versions with GITHUB_TOKEN
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/img
-          printf 'FROM scratch\n' > /tmp/img/Dockerfile
-          echo "run=1" > /tmp/img/marker
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -t ghcr.io/jzkk720/probe-retention:t1 /tmp/img
-          docker push ghcr.io/jzkk720/probe-retention:t1
+          for n in 1 2 3; do
+            mkdir -p /tmp/img$n
+            printf 'FROM scratch\nLABEL probe="run-%s"\nCOPY marker /marker\n' "$n" > /tmp/img$n/Dockerfile
+            echo "distinct-content-$n" > /tmp/img$n/marker
+            docker build -q -t ghcr.io/jzkk720/probe-retention:v$n /tmp/img$n
+            docker push -q ghcr.io/jzkk720/probe-retention:v$n
+          done
           sleep 5
-          echo "run=2" > /tmp/img/marker; docker build -t ghcr.io/jzkk720/probe-retention:t2 /tmp/img
-          docker push ghcr.io/jzkk720/probe-retention:t2
 
-      - name: Can the App token see and delete those versions?
+      - name: List, then delete the OLDEST tagged version with the App token
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          probe () {
-            code=$(curl -s -o /tmp/body -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' -X "$1" "$2")
-            echo "### $1 $2 -> HTTP $code"; head -c 260 /tmp/body; echo
-          }
-          echo "=== A. user-scoped list ==="
-          probe GET "https://api.github.com/user/packages/container/probe-retention/versions?per_page=5"
-          echo "=== B. graphql repository.packages (no packageType filter) ==="
-          curl -s -X POST -H "Authorization: bearer $GH_TOKEN" -H 'Content-Type: application/json' \
-            -d "{\"query\":\"query{repository(owner:\\\"${{ github.repository_owner }}\\\",name:\\\"${{ github.event.repository.name }}\\\"){packages(first:10){nodes{name packageType}}}}\"}" \
-            https://api.github.com/graphql | head -c 500; echo
-          echo "=== C. attempt DELETE of the first version id ==="
-          vid=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            "https://api.github.com/user/packages/container/probe-retention/versions?per_page=100" | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | tail -1)
-          echo "version id: ${vid:-<none>}"
-          if [ -n "${vid:-}" ]; then
-            probe DELETE "https://api.github.com/user/packages/container/probe-retention/versions/$vid"
-          fi
-
-
-
-
+          api=https://api.github.com/user/packages/container/probe-retention/versions
+          echo "=== versions before ==="
+          curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
+            | sed -n 's/.*"id": *\([0-9]*\).*/id=\1/p;s/.*"tags": \[\(.*\)\],*/tags=\1/p' | paste - - | head -10
+          oldest=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
+            | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | tail -1)
+          echo "oldest version id: $oldest"
+          code=$(curl -s -o /tmp/body -w '%{http_code}' -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' "$api/$oldest")
+          echo "### DELETE $api/$oldest -> HTTP $code"
+          head -c 300 /tmp/body; echo
+          echo "=== versions after ==="
+          curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
+            | sed -n 's/.*"tags": \[\(.*\)\],*/tags=\1/p' | head -10
