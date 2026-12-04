@@ -49,6 +49,14 @@ const PACKAGES = env('PACKAGES')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+// Packages published by THIS repository. An App token can only manage these;
+// anything else belongs to another publisher and needs a PAT.
+const OWN_PACKAGES = new Set(
+  env('OWN_PACKAGES')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
 const PROTECT_RELEASE_TAGS = env('PROTECT_RELEASE_TAGS', 'true').toLowerCase() !== 'false';
 // Tags that must always resolve, regardless of PROTECT_RELEASE_TAGS. `latest` is
 // what every deploy manifest and compose file pulls, so it never loses its slot.
@@ -413,6 +421,24 @@ async function main() {
       failed: 0,
     };
 
+    // An App token only holds package admin for packages this repository
+    // publishes. Deleting anything else would silently 404, so refuse loudly
+    // instead of reporting a clean run that did nothing.
+    if (DELETE && ownershipVerdict({
+      pkg,
+      prunable: plan.candidates.length,
+      deleting: DELETE,
+      ownPackages: OWN_PACKAGES,
+    }) === 'skip-not-owned') {
+      console.warn(
+        `! ${pkg}: ${plan.candidates.length} prunable versions, but it is not in OWN_PACKAGES. ` +
+          "This token cannot delete another publisher's package; use a PAT with delete:packages."
+      );
+      row.skippedNotOwned = true;
+      summary.push(row);
+      continue;
+    }
+
     if (DELETE) {
       const todo = plan.candidates.slice(0, Math.max(0, budget));
       if (todo.length < plan.candidates.length) {
@@ -446,6 +472,7 @@ async function main() {
         `versions=${String(row.versions).padStart(4)} stacks=${String(row.stacks).padStart(3)} ` +
         `keep=${String(row.keep).padStart(4)} ` +
         `${DELETE ? 'deleted' : 'delete'}=${String(DELETE ? row.deleted : row.delete).padStart(4)}` +
+        (row.skippedNotOwned ? ' SKIPPED(not published by this repo)' : '') +
         (row.failed ? ` failed=${row.failed}` : '')
     );
   }
@@ -500,4 +527,15 @@ if (invokedDirectly) {
   });
 }
 
-export { computePlan, clusterWaves, isChurnTag, buildChurnTest };
+/**
+ * An App token only holds package admin for packages this repository publishes.
+ * Deleting anything else 404s, so the caller must be told rather than getting a
+ * "clean run" that pruned nothing.
+ */
+function ownershipVerdict({ pkg, prunable, deleting, ownPackages }) {
+  if (!deleting || prunable === 0 || ownPackages.size === 0) return 'proceed';
+  return ownPackages.has(pkg) ? 'proceed' : 'skip-not-owned';
+}
+
+export { computePlan, clusterWaves, isChurnTag, buildChurnTest, ownershipVerdict };
+

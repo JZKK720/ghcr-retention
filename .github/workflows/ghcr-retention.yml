@@ -81,6 +81,9 @@ jobs:
           INPUT_PACKAGES: ${{ github.event.inputs.packages }}
           VAR_PACKAGES: ${{ vars.GHCR_RETENTION_PACKAGES }}
           THIS_REPO: ${{ github.event.repository.name }}
+          # Populated by the caller (or the variable below) so a PAT-less run
+          # only ever deletes packages this repository publishes.
+          OWN_PACKAGES: ${{ vars.GHCR_OWN_PACKAGES }}
         run: |
           set -uo pipefail
 
@@ -102,6 +105,7 @@ jobs:
               exit 0
             fi
             export PACKAGES="$pkgs"
+            export OWN_PACKAGES="${OWN_PACKAGES:-$pkgs}"
             echo "::notice::Using GITHUB_TOKEN — pruning $pkgs as published by $THIS_REPO"
           fi
 

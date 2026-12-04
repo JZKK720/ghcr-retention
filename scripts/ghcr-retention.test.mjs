@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computePlan, clusterWaves, isChurnTag, buildChurnTest } from './ghcr-retention.mjs';
+import { computePlan, clusterWaves, isChurnTag, buildChurnTest, ownershipVerdict } from './ghcr-retention.mjs';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-04T00:00:00Z');
@@ -207,6 +207,36 @@ test('`:latest` is protected even when release-tag protection is off', () => {
 
   const plan = computePlan(versions, new Map(), { protectReleaseTags: false, ...noGrace });
   assert.equal(plan.keep.get(latest[0].digest), 'tag:latest');
+});
+
+test('a package the repository does not publish is refused, not silently skipped', () => {
+  const own = new Set(['my-package']);
+
+  // Dry runs never refuse — you want the full report.
+  assert.equal(
+    ownershipVerdict({ pkg: 'someone-else', prunable: 5, deleting: false, ownPackages: own }),
+    'proceed'
+  );
+  // Nothing to delete means nothing to refuse.
+  assert.equal(
+    ownershipVerdict({ pkg: 'someone-else', prunable: 0, deleting: true, ownPackages: own }),
+    'proceed'
+  );
+  // Owned package proceeds.
+  assert.equal(
+    ownershipVerdict({ pkg: 'my-package', prunable: 5, deleting: true, ownPackages: own }),
+    'proceed'
+  );
+  // Foreign package with work to do is refused rather than 404-ing quietly.
+  assert.equal(
+    ownershipVerdict({ pkg: 'someone-else', prunable: 5, deleting: true, ownPackages: own }),
+    'skip-not-owned'
+  );
+  // An empty OWN_PACKAGES means "no ownership filtering" (PAT run).
+  assert.equal(
+    ownershipVerdict({ pkg: 'someone-else', prunable: 5, deleting: true, ownPackages: new Set() }),
+    'proceed'
+  );
 });
 
 test('a package with fewer stacks than the keep target loses nothing', () => {
