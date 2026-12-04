@@ -52,7 +52,7 @@ jobs:
           node-version: '22'
 
       - name: Unit-test the selector
-        run: node --test scripts/
+        run: node --test scripts/*.test.mjs
 
       - name: Prune
         env:
