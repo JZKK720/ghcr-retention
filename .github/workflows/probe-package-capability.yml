@@ -10,20 +10,18 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Which enumeration routes work for an App token?
+      - name: Cross-repo admin boundary test
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          show () { echo "### $1"; head -c 400 /tmp/b; echo; }
-          gql () {
-            curl -s -o /tmp/b -X POST -H "Authorization: bearer $GH_TOKEN" -H 'Content-Type: application/json' -d "$1" https://api.github.com/graphql
-          }
-          echo "--- GraphQL PackageType enum values ---"
-          gql '{"query":"query{__type(name:\"PackageType\"){enumValues{name}}}"}' ; show "enum"
-          echo "--- GraphQL repository.packages DOCKER ---"
-          gql '{"query":"query{repository(owner:\"JZKK720\",name:\"ghcr-retention\"){packages(first:10,packageType:DOCKER){nodes{name packageType}}}}"}' ; show "repo packages DOCKER"
-          echo "--- REST user-scoped package GET (no list) ---"
-          curl -s -o /tmp/b -w 'HTTP %{http_code}\n' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            https://api.github.com/user/packages/container/probe-retention
-          show "user-scoped get"
+          # `od` is published by JZKK720/open-design, NOT by this repo.
+          # A non-existent version id isolates the PERMISSION answer from any
+          # real deletion: 403 = no admin, anything else = we got past authz.
+          for pkg in probe-retention od cubecloud-agent-server; do
+            code=$(curl -s -o /tmp/b -w '%{http_code}' -X DELETE \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/user/packages/container/$pkg/versions/1")
+            echo "### DELETE $pkg/versions/1 -> HTTP $code"
+            head -c 200 /tmp/b; echo
+          done
