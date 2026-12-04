@@ -21,11 +21,11 @@ jobs:
           printf 'FROM scratch\n' > /tmp/img/Dockerfile
           echo "run=1" > /tmp/img/marker
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -t ghcr.io/${{ github.repository_owner }}/probe-retention:t1 /tmp/img
-          docker push ghcr.io/${{ github.repository_owner }}/probe-retention:t1
+          docker build -t ghcr.io/jzkk720/probe-retention:t1 /tmp/img
+          docker push ghcr.io/jzkk720/probe-retention:t1
           sleep 5
-          docker build --build-arg x=2 -t ghcr.io/${{ github.repository_owner }}/probe-retention:t2 /tmp/img
-          docker push ghcr.io/${{ github.repository_owner }}/probe-retention:t2
+          docker build --build-arg x=2 -t ghcr.io/jzkk720/probe-retention:t2 /tmp/img
+          docker push ghcr.io/jzkk720/probe-retention:t2
 
       - name: Can the App token see and delete those versions?
         env:
@@ -50,3 +50,4 @@ jobs:
           if [ -n "${vid:-}" ]; then
             probe DELETE "https://api.github.com/user/packages/container/probe-retention/versions/$vid"
           fi
+
