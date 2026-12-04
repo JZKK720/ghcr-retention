@@ -63,13 +63,46 @@ DELETE=true node scripts/ghcr-retention.mjs         # prune
 
 ## In CI
 
-`.github/workflows/ghcr-retention.yml` runs weekly and on demand. It needs:
+Two scheduled workflows run weekly; both default to a dry run.
 
-- secret `GHCR_CLEANUP_PAT` — a PAT with `read:packages` and `delete:packages`.
-  A workflow `GITHUB_TOKEN` is an App token and cannot see user-scoped packages.
-- variable `GC_ENABLE_DELETE=true` — second arming switch. Without it the job
-  stays a dry run even when dispatched with `delete: true`.
-- optional variable `GHCR_RETENTION_PACKAGES` — default package list.
+| Workflow | What it prunes |
+| --- | --- |
+| `ghcr-retention.yml` | container image versions |
+| `actions-artifact-retention.yml` | Actions artifacts |
+
+Both need:
+
+- secret `GHCR_CLEANUP_PAT` — a PAT with `read:packages`, `delete:packages` and
+  `repo`. A workflow `GITHUB_TOKEN` is an App token and cannot see user-scoped
+  packages.
+- variable `GC_ENABLE_DELETE=true` — second arming switch. Without it the jobs
+  stay dry runs even when dispatched with `delete: true`.
+- variables `GHCR_RETENTION_PACKAGES` / `ARTIFACT_RETENTION_REPOS` — default
+  target lists.
+
+### Stopping the backlog at the source
+
+`reusable-prune.yml` is a `workflow_call` target: add it to the tail of any
+publish job so a repository prunes itself after every release instead of
+waiting for the weekly sweep.
+
+```yaml
+jobs:
+  publish:
+    # ... existing buildx push ...
+
+  retention:
+    needs: publish
+    uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
+    with:
+      packages: my-package-name
+    secrets: inherit
+```
+
+## History
+
+`history/retired-tags.md` records every tag and digest that existed before the
+aggressive pass, so a retired version can still be traced or rebuilt.
 
 ## Tests
 

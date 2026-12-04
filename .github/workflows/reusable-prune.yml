@@ -1,0 +1,66 @@
+name: GHCR retention
+
+# Reusable workflow: prune superseded versions of THIS repository's container
+# package right after a publish, so the repository never accumulates a
+# thousand-image backlog in the first place.
+#
+# Call it from any publish workflow:
+#
+#   jobs:
+#     publish:
+#       ...
+#       secrets: inherit
+#     retention:
+#       needs: publish
+#       uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
+#       with:
+#         packages: my-package-name
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: 'Comma-separated package names owned by the calling repository.'
+        type: string
+        required: true
+      keep-waves:
+        description: 'Number of newest build stacks to keep.'
+        type: string
+        default: '3'
+      protect-release-tags:
+        description: 'Keep the newest carrier of every release tag (v1.2.3, nightly, ...).'
+        type: boolean
+        default: true
+      delete:
+        description: 'Delete for real. False reports only. Only takes effect on a schedule/dispatch, never on a push.'
+        type: boolean
+        default: true
+    secrets:
+      GHCR_CLEANUP_PAT:
+        description: 'PAT with read:packages + delete:packages.'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the retention tooling
+        uses: actions/checkout@v4
+        with:
+          repository: JZKK720/ghcr-retention
+          path: .ghcr-retention
+          sparse-checkout: scripts
+
+      - name: Prune
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_PAT }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+          PACKAGES: ${{ inputs.packages }}
+          KEEP_WAVES: ${{ inputs.keep-waves }}
+          PROTECT_RELEASE_TAGS: ${{ inputs.protect-release-tags }}
+          DELETE: ${{ inputs.delete }}
+        run: node .ghcr-retention/scripts/ghcr-retention.mjs
