@@ -1,0 +1,36 @@
+name: probe package capability
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe which package APIs the App token can reach
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          probe () {
+            label="$1"; url="$2"
+            code=$(curl -s -o /tmp/body -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' "$url")
+            echo "### $label -> HTTP $code"
+            head -c 220 /tmp/body; echo
+          }
+          echo "owner=${{ github.repository_owner }} repo=${{ github.event.repository.name }}"
+          echo "--- 1. user-scoped: list this owner's container packages ---"
+          probe "GET /user/packages" "https://api.github.com/user/packages?package_type=container&per_page=5"
+          echo "--- 2. repo-scoped: list this repo's packages ---"
+          probe "GET /repos/{repo}/packages" "https://api.github.com/repos/${{ github.repository }}/packages?package_type=container"
+          echo "--- 3. GraphQL repository.packages ---"
+          curl -s -X POST -H "Authorization: bearer $GH_TOKEN" \
+            -H 'Content-Type: application/json' \
+            -d "{\"query\":\"query{repository(owner:\\\"${{ github.repository_owner }}\\\",name:\\\"${{ github.event.repository.name }}\\\"){packages(first:5,packageType:CONTAINER){nodes{name}}}}\"}" \
+            https://api.github.com/graphql | head -c 400; echo
+          echo "--- 4. org/enterprise style: owner packages ---"
+          probe "GET /users/{owner}/packages" "https://api.github.com/users/${{ github.repository_owner }}/packages?package_type=container&per_page=5"
