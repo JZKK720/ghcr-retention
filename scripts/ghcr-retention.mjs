@@ -37,6 +37,14 @@ const CONCURRENCY = Number(env('CONCURRENCY', '8'));
 const MAX_DELETE = Number(env('MAX_DELETE', '4000'));
 const DELETE = env('DELETE').toLowerCase() === 'true';
 const ALL_PACKAGES = env('ALL_PACKAGES').toLowerCase() === 'true';
+// DISCOVER=true probes CANDIDATE_PACKAGES through the user-scoped endpoint and
+// keeps the ones that exist. Needed because `/repos/{repo}/packages` 404s for
+// user-scoped GHCR packages even though the repo's token can manage them.
+const DISCOVER = env('DISCOVER').toLowerCase() === 'true';
+const CANDIDATE_PACKAGES = env('CANDIDATE_PACKAGES')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const PACKAGES = env('PACKAGES')
   .split(',')
   .map((s) => s.trim())
@@ -94,8 +102,10 @@ function fail(msg) {
 function validateEnv() {
   if (!TOKEN) return fail('GH_TOKEN / GITHUB_TOKEN is required');
   if (!OWNER) return fail('GHCR_OWNER or GITHUB_REPOSITORY_OWNER is required');
-  if (!ALL_PACKAGES && PACKAGES.length === 0) {
-    return fail('Set PACKAGES=name1,name2 (or ALL_PACKAGES=true for every container package)');
+  if (!ALL_PACKAGES && PACKAGES.length === 0 && !(DISCOVER && CANDIDATE_PACKAGES.length)) {
+    return fail(
+      'Set PACKAGES=name1,name2, or ALL_PACKAGES=true, or DISCOVER=true with CANDIDATE_PACKAGES=name1,name2'
+    );
   }
 }
 
@@ -179,22 +189,35 @@ async function indexChildren(pkg, ref) {
   return [];
 }
 
-async function listPackages() {
-  if (!ALL_PACKAGES) return PACKAGES;
-  let pkgs;
-  try {
-    pkgs = await paginate('/user/packages?package_type=container');
-  } catch (e) {
-    if (/-> 40[34]/.test(String(e.message))) {
-      throw new Error(
-        'This token cannot see user-scoped container packages. GHCR packages pushed as ' +
-          'ghcr.io/<owner>/<name> need a PAT with read:packages + delete:packages; a workflow ' +
-          'GITHUB_TOKEN is a GitHub App token and returns 404 for them. Set GHCR_CLEANUP_PAT.'
-      );
-    }
-    throw e;
+/**
+ * Enumerate this repository's own container packages.
+ *
+ * Package ownership is not always exposed: `/repos/{repo}/packages` 404s for
+ * user-scoped GHCR packages, but a repository's App token can still read and
+ * delete the versions (verified: DELETE -> 204). So the caller supplies the
+ * names, and DISCOVER=true probes candidate names through the user-scoped
+ * endpoint, which is the one that actually answers for these packages.
+ */
+async function listPackages({ discover = false, candidates = [] } = {}) {
+  const named = new Set(PACKAGES);
+  if (ALL_PACKAGES) {
+    return paginate('/user/packages?package_type=container').then((p) => p.map((x) => x.name));
   }
-  return pkgs.map((p) => p.name);
+  if (!discover || candidates.length === 0) return [...named];
+
+  let cursor = 0;
+  const probe = async () => {
+    while (cursor < candidates.length) {
+      const name = candidates[cursor++];
+      if (named.has(name)) continue;
+      const got = await gh(`/user/packages/container/${encodeURIComponent(name)}`, {
+        allow404: true,
+      });
+      if (got) named.add(name);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, probe));
+  return [...named];
 }
 
 function clusterWaves(versionsDesc, gapMinutes = WAVE_GAP_MINUTES) {
@@ -365,7 +388,8 @@ async function planPackage(pkg) {
 
 async function main() {
   validateEnv();
-  const packages = await listPackages();
+  const packages = await listPackages({ discover: DISCOVER, candidates: CANDIDATE_PACKAGES });
+  if (packages.length === 0) fail('No matching container packages found for this token');
   const summary = [];
   let budget = MAX_DELETE;
 
