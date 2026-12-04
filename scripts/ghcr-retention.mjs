@@ -181,7 +181,19 @@ async function indexChildren(pkg, ref) {
 
 async function listPackages() {
   if (!ALL_PACKAGES) return PACKAGES;
-  const pkgs = await paginate('/user/packages?package_type=container');
+  let pkgs;
+  try {
+    pkgs = await paginate('/user/packages?package_type=container');
+  } catch (e) {
+    if (/-> 40[34]/.test(String(e.message))) {
+      throw new Error(
+        'This token cannot see user-scoped container packages. GHCR packages pushed as ' +
+          'ghcr.io/<owner>/<name> need a PAT with read:packages + delete:packages; a workflow ' +
+          'GITHUB_TOKEN is a GitHub App token and returns 404 for them. Set GHCR_CLEANUP_PAT.'
+      );
+    }
+    throw e;
+  }
   return pkgs.map((p) => p.name);
 }
 

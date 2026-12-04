@@ -1,4 +1,4 @@
-name: GHCR retention
+name: GHCR retention (reusable per-repo)
 
 # Reusable workflow: prune superseded versions of THIS repository's container
 # package right after a publish, so the repository never accumulates a

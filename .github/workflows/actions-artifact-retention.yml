@@ -28,6 +28,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: actions-artifact-retention
@@ -56,8 +57,11 @@ jobs:
 
       - name: Prune
         env:
-          # Needs `repo` (actions: write on artifacts) for every listed repository.
-          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_PAT }}
+          # A PAT is needed to reach other repositories. Without it the job falls
+          # back to GITHUB_TOKEN and prunes only the repository it runs in, which
+          # the App token can always do.
+          PAT: ${{ secrets.GHCR_CLEANUP_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARTIFACT_OWNER: ${{ github.repository_owner }}
           KEEP_PER_WORKFLOW: ${{ github.event.inputs.keep-per-workflow || '3' }}
           MIN_AGE_HOURS: '24'
@@ -65,14 +69,19 @@ jobs:
           INPUT_DELETE: ${{ github.event.inputs.delete }}
           INPUT_REPOS: ${{ github.event.inputs.repos }}
           VAR_REPOS: ${{ vars.ARTIFACT_RETENTION_REPOS }}
+          THIS_REPO: ${{ github.event.repository.name }}
         run: |
           set -uo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::GHCR_CLEANUP_PAT is not set"
-            exit 1
-          fi
 
           repos="${INPUT_REPOS:-${VAR_REPOS:-}}"
+          if [ -n "${PAT:-}" ]; then
+            export GH_TOKEN="$PAT"
+          else
+            export GH_TOKEN="$GITHUB_TOKEN"
+            echo "::notice::No GHCR_CLEANUP_PAT — pruning only $THIS_REPO with GITHUB_TOKEN"
+            repos="$THIS_REPO"
+          fi
+
           if [ -z "$repos" ]; then
             echo "::error::No repositories configured (dispatch input or ARTIFACT_RETENTION_REPOS variable)"
             exit 1
