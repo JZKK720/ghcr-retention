@@ -1,0 +1,111 @@
+name: GHCR retention
+
+# Keeps the newest N build stacks per container package and prunes older
+# versions so the account stops accumulating tens of GB of superseded images.
+#
+# Defaults to a dry run. Arming real deletion needs BOTH the `delete` input and
+# the GC_ENABLE_DELETE repository variable — same two-switch pattern as this
+# repo's other GC jobs, so a stray dispatch cannot prune anything.
+#
+# Packages are user-scoped (ghcr.io/<owner>/<name>), so this workflow uses its
+# own PAT: a workflow GITHUB_TOKEN is a GitHub App token and cannot see them.
+
+on:
+  schedule:
+    - cron: '0 4 * * 0' # Sundays 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: 'Actually delete superseded versions (default: dry-run report only).'
+        type: boolean
+        default: false
+      packages:
+        description: 'Comma-separated package names. Empty = PACKAGES variable, then all packages.'
+        type: string
+        required: false
+      keep-waves:
+        description: 'Number of newest build stacks to keep per package.'
+        type: string
+        default: '3'
+      protect-release-tags:
+        description: 'Keep the newest carrier of every release-style tag (latest, v1.2.3, nightly, ...).'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-retention
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prune:
+    name: Prune superseded image versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Unit-test the retention planner
+        run: node --test scripts/
+
+      - name: Prune
+        env:
+          # A user-scoped PAT with `read:packages` + `delete:packages`.
+          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_PAT }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+          KEEP_WAVES: ${{ github.event.inputs.keep-waves || '3' }}
+          GRACE_HOURS: '6'
+          PROTECT_RELEASE_TAGS: ${{ github.event.inputs.protect-release-tags || 'true' }}
+          # Second arming switch: unset/`false` keeps deletion disabled even if
+          # someone dispatches with delete=true.
+          GC_ENABLE_DELETE: ${{ vars.GC_ENABLE_DELETE }}
+          INPUT_DELETE: ${{ github.event.inputs.delete }}
+          # Dispatch input wins, then the repo variable, then "all packages".
+          INPUT_PACKAGES: ${{ github.event.inputs.packages }}
+          VAR_PACKAGES: ${{ vars.GHCR_RETENTION_PACKAGES }}
+        run: |
+          set -uo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::GHCR_CLEANUP_PAT is not set (needs read:packages + delete:packages)"
+            exit 1
+          fi
+
+          pkgs="${INPUT_PACKAGES:-${VAR_PACKAGES:-}}"
+          if [ -n "$pkgs" ]; then
+            export PACKAGES="$pkgs"
+          else
+            export ALL_PACKAGES=true
+          fi
+
+          if [ "$INPUT_DELETE" = "true" ] && [ "$GC_ENABLE_DELETE" = "true" ]; then
+            export DELETE=true
+            echo "** DELETING superseded versions **"
+          else
+            export DELETE=false
+            echo "** DRY RUN — reporting only (set GC_ENABLE_DELETE=true and delete=true to prune) **"
+          fi
+
+          node scripts/ghcr-retention.mjs | tee retention.log
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghcr-retention-report
+          path: |
+            ghcr-retention-report.json
+            retention.log
+          retention-days: 30
+          if-no-files-found: ignore

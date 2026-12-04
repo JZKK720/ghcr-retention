@@ -1,0 +1,14 @@
+{
+  "name": "ghcr-retention",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Keep only the newest N build stacks per GHCR container package and prune the rest.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test scripts/",
+    "dry-run": "node scripts/ghcr-retention.mjs"
+  }
+}

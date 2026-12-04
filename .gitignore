@@ -1,0 +1,4 @@
+node_modules/
+retention.log
+ghcr-retention-report.json
+gh-artifact-retention-report.json
