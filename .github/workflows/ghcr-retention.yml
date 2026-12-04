@@ -83,10 +83,10 @@ jobs:
           fi
 
           pkgs="${INPUT_PACKAGES:-${VAR_PACKAGES:-}}"
-          if [ -n "$pkgs" ]; then
-            export PACKAGES="$pkgs"
-          else
+          if [ -z "$pkgs" ] || [ "$pkgs" = "ALL" ] || [ "$pkgs" = "all" ]; then
             export ALL_PACKAGES=true
+          else
+            export PACKAGES="$pkgs"
           fi
 
           if [ "$INPUT_DELETE" = "true" ] && [ "$GC_ENABLE_DELETE" = "true" ]; then
