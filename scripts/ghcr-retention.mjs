@@ -33,6 +33,10 @@ const OWNER = env('GHCR_OWNER') || env('GITHUB_REPOSITORY_OWNER');
 const KEEP_WAVES = Number(env('KEEP_WAVES', '3'));
 const GRACE_HOURS = Number(env('GRACE_HOURS', '6'));
 const WAVE_GAP_MINUTES = Number(env('WAVE_GAP_MINUTES', '30'));
+// Optional hard ceiling. A CI job that pushes for an hour straight produces one
+// enormous "stack"; without a cap the newest stack alone can be hundreds of
+// versions. 0 disables the cap.
+const MAX_VERSIONS_PER_PACKAGE = Number(env('MAX_VERSIONS_PER_PACKAGE', '0'));
 const CONCURRENCY = Number(env('CONCURRENCY', '8'));
 const MAX_DELETE = Number(env('MAX_DELETE', '4000'));
 const DELETE = env('DELETE').toLowerCase() === 'true';
@@ -287,6 +291,7 @@ function computePlan(versions, childrenByDigest, opts = {}) {
     protectReleaseTags = PROTECT_RELEASE_TAGS,
     alwaysProtectTags = ALWAYS_PROTECT_TAGS,
     protectedDigests = PROTECTED_DIGESTS,
+    maxVersions = MAX_VERSIONS_PER_PACKAGE,
   } = opts;
 
   const byDigest = new Map(versions.map((v) => [v.digest, v]));
@@ -299,6 +304,42 @@ function computePlan(versions, childrenByDigest, opts = {}) {
 
   const keptWaves = waves.slice(0, keepWavesCount);
   keptWaves.forEach((wave, i) => wave.forEach((v) => add(v, `wave-${i + 1}`)));
+
+  // A single runaway CI burst can put hundreds of versions in one stack. Cap the
+  // surviving count by trimming the oldest tagged versions rather than letting
+  // wave membership alone decide. Only whole groups go: an index and its
+  // platform children are removed together, otherwise the cap could leave an
+  // orphaned index or an unreferenced child.
+  const evictedByCap = new Set();
+  if (maxVersions > 0) {
+    const parentOf = new Map();
+    for (const [digest, children] of childrenByDigest) {
+      for (const child of children) if (!parentOf.has(child)) parentOf.set(child, digest);
+    }
+
+    const groupOf = (digest) => {
+      const parent = parentOf.get(digest);
+      return parent && keep.has(parent) ? parent : digest;
+    };
+
+    const countTagged = () =>
+      versions.filter((v) => keep.has(v.digest) && v.tags.length > 0).length;
+
+    while (countTagged() > maxVersions) {
+      // Oldest group whose membership came from the wave rule, never a tag pin.
+      const victim = versions
+        .filter((v) => keep.has(v.digest) && keep.get(v.digest).startsWith('wave-'))
+        .at(-1);
+      if (!victim) break;
+      const group = groupOf(victim.digest);
+      keep.delete(group);
+      evictedByCap.add(group);
+      for (const child of childrenByDigest.get(group) ?? []) {
+        keep.delete(child);
+        evictedByCap.add(child);
+      }
+    }
+  }
 
   // Newest version per release-style tag. protectReleaseTags=false narrows
   // retention to pure recency, which also retires superseded release tags.
@@ -343,7 +384,8 @@ function computePlan(versions, childrenByDigest, opts = {}) {
       graceHours * 3600 * 1000
     : Infinity;
 
-  const wouldDelete = (v) => !keep.has(v.digest) && v.createdMs < cutoff;
+  const wouldDelete = (v) =>
+    !keep.has(v.digest) && (v.createdMs < cutoff || evictedByCap.has(v.digest));
 
   return {
     waves,

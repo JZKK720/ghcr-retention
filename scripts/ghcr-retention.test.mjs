@@ -239,6 +239,52 @@ test('a package the repository does not publish is refused, not silently skipped
   );
 });
 
+test('a runaway burst is capped even though it is one stack', () => {
+  // One hour of continuous pushes: 40 versions, each its own tag, no gaps.
+  const burst = [];
+  for (let i = 0; i < 40; i++) {
+    burst.push(version(1000 + i, i * 0.5, [`dev-${i}`]));
+  }
+  const versions = flatten(burst);
+  const waves = clusterWaves(versions, 30);
+  assert.equal(waves.length, 1, 'the burst really is a single stack');
+
+  const uncapped = computePlan(versions, new Map(), { protectReleaseTags: false, ...noGrace });
+  assert.equal(uncapped.candidates.length, 0, 'wave membership alone keeps everything');
+
+  const capped = computePlan(versions, new Map(), {
+    protectReleaseTags: false,
+    ...noGrace,
+    maxVersions: 5,
+  });
+  assert.equal(capped.candidates.length, 35);
+  // ids ascend from newest to oldest, so the survivors are the newest five.
+  assert.deepEqual(
+    [...capped.keep.keys()].map((d) => versions.find((v) => v.digest === d).id).sort((a, b) => a - b),
+    [1000, 1001, 1002, 1003, 1004]
+  );
+});
+
+test('the version cap never drops an untagged child of a kept index', () => {
+  const index = version(50000, 10, ['dev-a']);
+  const childA = version(50001, 10);
+  const childB = version(50002, 10);
+  const older = [version(50010, 400, ['dev-b']), version(50011, 401, ['dev-c'])];
+  const versions = flatten([index, childA, childB], older);
+  const children = new Map([[index.digest, [childA.digest, childB.digest]]]);
+
+  const plan = computePlan(versions, children, {
+    protectReleaseTags: false,
+    ...noGrace,
+    maxVersions: 1,
+  });
+  // Index survives, so both platform children must too.
+  assert.equal(plan.keep.has(index.digest), true);
+  assert.equal(plan.keep.has(childA.digest), true);
+  assert.equal(plan.keep.has(childB.digest), true);
+  assert.equal(plan.candidates.length, 2);
+});
+
 test('a package with fewer stacks than the keep target loses nothing', () => {
   const versions = flatten(stack(0, ['latest']), stack(STACK_SPACING, ['v1.0.0']));
   const plan = computePlan(versions, new Map(), noGrace);
