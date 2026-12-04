@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Diagnostic prune
+      - name: Prune to newest 2 stacks (grace disabled) with App token
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_OWNER: ${{ github.repository_owner }}
@@ -22,33 +22,13 @@ jobs:
           KEEP_WAVES: '2'
           PROTECT_RELEASE_TAGS: 'false'
           WAVE_GAP_MINUTES: '1'
-          DEBUG: '1'
+          GRACE_HOURS: '0'
+        run: node scripts/ghcr-retention.mjs
+
+      - name: Remaining tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -uo pipefail
-          # Ask the tool to plan, then delete one candidate by hand to isolate
-          # "planner picked nothing" from "DELETE is being rejected".
-          node -e '
-            process.env.MAX_DELETE="0";
-            const m = await import("./scripts/ghcr-retention.mjs");
-          ' 2>/dev/null || true
-          node --input-type=module -e '
-            process.env.GH_TOKEN=process.env.GH_TOKEN;
-            const mod = await import("./scripts/ghcr-retention.mjs");
-            console.log("exports:", Object.keys(mod).join(","));
-          '
-          echo "--- raw plan via node ---"
-          node --input-type=module -e "
-            const r = await fetch('https://api.github.com/user/packages/container/tooltest-probe/versions?per_page=100',{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
-            console.log('list status', r.status);
-            const v = await r.json();
-            console.log('count', Array.isArray(v)?v.length:JSON.stringify(v).slice(0,200));
-          "
-          echo "--- manual DELETE of a tagged version ---"
-          id=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+          curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
             "https://api.github.com/user/packages/container/tooltest-probe/versions?per_page=100" \
-            | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | tail -1)
-          echo "id=$id"
-          curl -s -o /tmp/b -w 'DELETE -> %{http_code}\n' -X DELETE \
-            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            "https://api.github.com/user/packages/container/tooltest-probe/versions/$id"
-          head -c 220 /tmp/b; echo
+            | sed -n 's/.*"tags": \[\(.*\)\],*/tags=\1/p;s/.*"name": "shi/present/p'
