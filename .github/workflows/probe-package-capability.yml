@@ -10,37 +10,20 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Publish two DISTINCT versions with GITHUB_TOKEN
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for n in 1 2 3; do
-            mkdir -p /tmp/img$n
-            printf 'FROM scratch\nLABEL probe="run-%s"\nCOPY marker /marker\n' "$n" > /tmp/img$n/Dockerfile
-            echo "distinct-content-$n" > /tmp/img$n/marker
-            docker build -q -t ghcr.io/jzkk720/probe-retention:v$n /tmp/img$n
-            docker push -q ghcr.io/jzkk720/probe-retention:v$n
-          done
-          sleep 5
-
-      - name: List, then delete the OLDEST tagged version with the App token
+      - name: Which enumeration routes work for an App token?
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
-          api=https://api.github.com/user/packages/container/probe-retention/versions
-          echo "=== versions before ==="
-          curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
-            | sed -n 's/.*"id": *\([0-9]*\).*/id=\1/p;s/.*"tags": \[\(.*\)\],*/tags=\1/p' | paste - - | head -10
-          oldest=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
-            | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | tail -1)
-          echo "oldest version id: $oldest"
-          code=$(curl -s -o /tmp/body -w '%{http_code}' -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
-            -H 'Accept: application/vnd.github+json' "$api/$oldest")
-          echo "### DELETE $api/$oldest -> HTTP $code"
-          head -c 300 /tmp/body; echo
-          echo "=== versions after ==="
-          curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$api?per_page=100" \
-            | sed -n 's/.*"tags": \[\(.*\)\],*/tags=\1/p' | head -10
+          show () { echo "### $1"; head -c 400 /tmp/b; echo; }
+          gql () {
+            curl -s -o /tmp/b -X POST -H "Authorization: bearer $GH_TOKEN" -H 'Content-Type: application/json' -d "$1" https://api.github.com/graphql
+          }
+          echo "--- GraphQL PackageType enum values ---"
+          gql '{"query":"query{__type(name:\"PackageType\"){enumValues{name}}}"}' ; show "enum"
+          echo "--- GraphQL repository.packages DOCKER ---"
+          gql '{"query":"query{repository(owner:\"JZKK720\",name:\"ghcr-retention\"){packages(first:10,packageType:DOCKER){nodes{name packageType}}}}"}' ; show "repo packages DOCKER"
+          echo "--- REST user-scoped package GET (no list) ---"
+          curl -s -o /tmp/b -w 'HTTP %{http_code}\n' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            https://api.github.com/user/packages/container/probe-retention
+          show "user-scoped get"
