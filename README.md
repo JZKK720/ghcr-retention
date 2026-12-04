@@ -74,11 +74,15 @@ Both need:
 
 - secret `GHCR_CLEANUP_PAT` — a PAT with `read:packages`, `delete:packages` and
   `repo`. A workflow `GITHUB_TOKEN` is an App token and cannot see user-scoped
-  packages.
+  packages, so the GHCR job fails closed with an explicit message until this
+  secret exists.
 - variable `GC_ENABLE_DELETE=true` — second arming switch. Without it the jobs
   stay dry runs even when dispatched with `delete: true`.
 - variables `GHCR_RETENTION_PACKAGES` / `ARTIFACT_RETENTION_REPOS` — default
-  target lists.
+  target lists. `ALL` or empty means every container package.
+
+The artifact job degrades gracefully: with no PAT it falls back to
+`GITHUB_TOKEN` and prunes only the repository it runs in.
 
 ### Stopping the backlog at the source
 
