@@ -1,4 +1,4 @@
-name: probe package capability
+name: probe app-token package delete
 on:
   workflow_dispatch:
 
@@ -10,27 +10,43 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe which package APIs the App token can reach
+      - uses: actions/checkout@v4
+
+      - name: Publish a throwaway package with GITHUB_TOKEN
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/img
+          printf 'FROM scratch\n' > /tmp/img/Dockerfile
+          echo "run=1" > /tmp/img/marker
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t ghcr.io/${{ github.repository_owner }}/probe-retention:t1 /tmp/img
+          docker push ghcr.io/${{ github.repository_owner }}/probe-retention:t1
+          sleep 5
+          docker build --build-arg x=2 -t ghcr.io/${{ github.repository_owner }}/probe-retention:t2 /tmp/img
+          docker push ghcr.io/${{ github.repository_owner }}/probe-retention:t2
+
+      - name: Can the App token see and delete those versions?
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -uo pipefail
           probe () {
-            label="$1"; url="$2"
             code=$(curl -s -o /tmp/body -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' "$url")
-            echo "### $label -> HTTP $code"
-            head -c 220 /tmp/body; echo
+              -H 'Accept: application/vnd.github+json' -X "$1" "$2")
+            echo "### $1 $2 -> HTTP $code"; head -c 260 /tmp/body; echo
           }
-          echo "owner=${{ github.repository_owner }} repo=${{ github.event.repository.name }}"
-          echo "--- 1. user-scoped: list this owner's container packages ---"
-          probe "GET /user/packages" "https://api.github.com/user/packages?package_type=container&per_page=5"
-          echo "--- 2. repo-scoped: list this repo's packages ---"
-          probe "GET /repos/{repo}/packages" "https://api.github.com/repos/${{ github.repository }}/packages?package_type=container"
-          echo "--- 3. GraphQL repository.packages ---"
-          curl -s -X POST -H "Authorization: bearer $GH_TOKEN" \
-            -H 'Content-Type: application/json' \
-            -d "{\"query\":\"query{repository(owner:\\\"${{ github.repository_owner }}\\\",name:\\\"${{ github.event.repository.name }}\\\"){packages(first:5,packageType:CONTAINER){nodes{name}}}}\"}" \
-            https://api.github.com/graphql | head -c 400; echo
-          echo "--- 4. org/enterprise style: owner packages ---"
-          probe "GET /users/{owner}/packages" "https://api.github.com/users/${{ github.repository_owner }}/packages?package_type=container&per_page=5"
+          echo "=== A. user-scoped list ==="
+          probe GET "https://api.github.com/user/packages/container/probe-retention/versions?per_page=5"
+          echo "=== B. graphql repository.packages (no packageType filter) ==="
+          curl -s -X POST -H "Authorization: bearer $GH_TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"query\":\"query{repository(owner:\\\"${{ github.repository_owner }}\\\",name:\\\"${{ github.event.repository.name }}\\\"){packages(first:10){nodes{name packageType}}}}\"}" \
+            https://api.github.com/graphql | head -c 500; echo
+          echo "=== C. attempt DELETE of the first version id ==="
+          vid=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/user/packages/container/probe-retention/versions?per_page=1" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+          echo "version id: ${vid:-<none>}"
+          if [ -n "${vid:-}" ]; then
+            probe DELETE "https://api.github.com/user/packages/container/probe-retention/versions/$vid"
+          fi
