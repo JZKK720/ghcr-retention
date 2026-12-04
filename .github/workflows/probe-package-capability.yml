@@ -24,7 +24,7 @@ jobs:
           docker build -t ghcr.io/jzkk720/probe-retention:t1 /tmp/img
           docker push ghcr.io/jzkk720/probe-retention:t1
           sleep 5
-          docker build --build-arg x=2 -t ghcr.io/jzkk720/probe-retention:t2 /tmp/img
+          echo "run=2" > /tmp/img/marker; docker build -t ghcr.io/jzkk720/probe-retention:t2 /tmp/img
           docker push ghcr.io/jzkk720/probe-retention:t2
 
       - name: Can the App token see and delete those versions?
@@ -45,10 +45,12 @@ jobs:
             https://api.github.com/graphql | head -c 500; echo
           echo "=== C. attempt DELETE of the first version id ==="
           vid=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-            "https://api.github.com/user/packages/container/probe-retention/versions?per_page=1" | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | head -1)
+            "https://api.github.com/user/packages/container/probe-retention/versions?per_page=100" | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | tail -1)
           echo "version id: ${vid:-<none>}"
           if [ -n "${vid:-}" ]; then
             probe DELETE "https://api.github.com/user/packages/container/probe-retention/versions/$vid"
           fi
+
+
 
 
