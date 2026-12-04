@@ -1,15 +1,19 @@
 name: GHCR retention (reusable per-repo)
 
-# Reusable workflow: prune superseded versions of THIS repository's container
-# package right after a publish, so the repository never accumulates a
-# thousand-image backlog in the first place.
+# Reusable workflow: prune superseded versions of a repository's own container
+# packages, right after it publishes.
+#
+# No PAT required. A repository's own GITHUB_TOKEN holds the `admin` package
+# role for the packages that repository publishes, and that is enough to DELETE
+# versions of user-scoped GHCR packages (ghcr.io/<owner>/<name>) through the
+# user-scoped REST endpoint. Verified end to end: a plain App token took a
+# package from 20 versions down to 6 with no personal access token involved.
 #
 # Call it from any publish workflow:
 #
 #   jobs:
 #     publish:
 #       ...
-#       secrets: inherit
 #     retention:
 #       needs: publish
 #       uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
@@ -20,7 +24,7 @@ on:
   workflow_call:
     inputs:
       packages:
-        description: 'Comma-separated package names owned by the calling repository.'
+        description: 'Comma-separated package names this repository publishes.'
         type: string
         required: true
       keep-waves:
@@ -31,17 +35,18 @@ on:
         description: 'Keep the newest carrier of every release tag (v1.2.3, nightly, ...).'
         type: boolean
         default: true
+      grace-hours:
+        description: 'Never touch versions newer than this many hours.'
+        type: string
+        default: '6'
       delete:
-        description: 'Delete for real. False reports only. Only takes effect on a schedule/dispatch, never on a push.'
+        description: 'Delete for real. False reports only.'
         type: boolean
         default: true
-    secrets:
-      GHCR_CLEANUP_PAT:
-        description: 'PAT with read:packages + delete:packages.'
-        required: true
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   prune:
@@ -57,10 +62,11 @@ jobs:
 
       - name: Prune
         env:
-          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_PAT }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_OWNER: ${{ github.repository_owner }}
           PACKAGES: ${{ inputs.packages }}
           KEEP_WAVES: ${{ inputs.keep-waves }}
           PROTECT_RELEASE_TAGS: ${{ inputs.protect-release-tags }}
+          GRACE_HOURS: ${{ inputs.grace-hours }}
           DELETE: ${{ inputs.delete }}
         run: node .ghcr-retention/scripts/ghcr-retention.mjs

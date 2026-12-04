@@ -3,12 +3,17 @@ name: GHCR retention
 # Keeps the newest N build stacks per container package and prunes older
 # versions so the account stops accumulating tens of GB of superseded images.
 #
-# Defaults to a dry run. Arming real deletion needs BOTH the `delete` input and
-# the GC_ENABLE_DELETE repository variable — same two-switch pattern as this
-# repo's other GC jobs, so a stray dispatch cannot prune anything.
+# Credentials, in order of preference:
 #
-# Packages are user-scoped (ghcr.io/<owner>/<name>), so this workflow uses its
-# own PAT: a workflow GITHUB_TOKEN is a GitHub App token and cannot see them.
+#   1. `GHCR_CLEANUP_PAT` — a PAT with read:packages + delete:packages. Only
+#      needed to sweep packages published by OTHER repositories from here.
+#   2. the workflow's own GITHUB_TOKEN — holds the `admin` package role for the
+#      packages THIS repository publishes, which is enough to delete versions
+#      of user-scoped GHCR packages. In this mode the job needs an explicit
+#      package list and prunes only those.
+#
+# Defaults to a dry run. Arming real deletion needs BOTH the `delete` input and
+# the GC_ENABLE_DELETE repository variable.
 
 on:
   schedule:
@@ -28,12 +33,13 @@ on:
         type: string
         default: '3'
       protect-release-tags:
-        description: 'Keep the newest carrier of every release-style tag (latest, v1.2.3, nightly, ...).'
+        description: 'Keep the newest carrier of every release tag (latest, v1.2.3, nightly, ...).'
         type: boolean
         default: true
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: ghcr-retention
@@ -62,8 +68,8 @@ jobs:
 
       - name: Prune
         env:
-          # A user-scoped PAT with `read:packages` + `delete:packages`.
-          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_PAT }}
+          PAT: ${{ secrets.GHCR_CLEANUP_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_OWNER: ${{ github.repository_owner }}
           KEEP_WAVES: ${{ github.event.inputs.keep-waves || '3' }}
           GRACE_HOURS: '6'
@@ -72,21 +78,31 @@ jobs:
           # someone dispatches with delete=true.
           GC_ENABLE_DELETE: ${{ vars.GC_ENABLE_DELETE }}
           INPUT_DELETE: ${{ github.event.inputs.delete }}
-          # Dispatch input wins, then the repo variable, then "all packages".
           INPUT_PACKAGES: ${{ github.event.inputs.packages }}
           VAR_PACKAGES: ${{ vars.GHCR_RETENTION_PACKAGES }}
+          THIS_REPO: ${{ github.event.repository.name }}
         run: |
           set -uo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::GHCR_CLEANUP_PAT is not set (needs read:packages + delete:packages)"
-            exit 1
-          fi
 
           pkgs="${INPUT_PACKAGES:-${VAR_PACKAGES:-}}"
-          if [ -z "$pkgs" ] || [ "$pkgs" = "ALL" ] || [ "$pkgs" = "all" ]; then
-            export ALL_PACKAGES=true
+          if [ -n "${PAT:-}" ]; then
+            export GH_TOKEN="$PAT"
+            # A PAT with delete:packages can sweep every package, including ones
+            # published by other repositories.
+            if [ -z "$pkgs" ] || [ "$pkgs" = "ALL" ]; then
+              export ALL_PACKAGES=true
+            else
+              export PACKAGES="$pkgs"
+            fi
           else
+            export GH_TOKEN="$GITHUB_TOKEN"
+            if [ -z "$pkgs" ] || [ "$pkgs" = "ALL" ]; then
+              echo "::warning::No GHCR_CLEANUP_PAT — an App token cannot enumerate every package."
+              echo "::notice::Set GHCR_RETENTION_PACKAGES to the package names this repository publishes."
+              exit 0
+            fi
             export PACKAGES="$pkgs"
+            echo "::notice::Using GITHUB_TOKEN — pruning $pkgs as published by $THIS_REPO"
           fi
 
           if [ "$INPUT_DELETE" = "true" ] && [ "$GC_ENABLE_DELETE" = "true" ]; then
