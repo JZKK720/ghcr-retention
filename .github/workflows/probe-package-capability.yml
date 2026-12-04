@@ -10,34 +10,26 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Publish 4 distinct versions of a throwaway package
+      - name: Publish 3 versions spaced into distinct build stacks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for n in 1 2 3 4; do
+          for n in a b c; do
             mkdir -p /tmp/i$n
             printf 'FROM scratch\nLABEL p="%s"\nCOPY m /m\n' "$n" > /tmp/i$n/Dockerfile
-            echo "tooltest-$n" > /tmp/i$n/m
-            docker build -q -t ghcr.io/jzkk720/tooltest-probe:v$n /tmp/i$n
-            docker push -q ghcr.io/jzkk720/tooltest-probe:v$n
+            echo "stack-$n" > /tmp/i$n/m
+            docker build -q -t ghcr.io/jzkk720/tooltest-probe:$n /tmp/i$n
+            docker push -q ghcr.io/jzkk720/tooltest-probe:$n
+            sleep 65   # exceed WAVE_GAP_MINUTES so each push is its own stack
           done
-          sleep 5
 
-      - name: Dry run with the repo's own App token
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_OWNER: ${{ github.repository_owner }}
-          PACKAGES: tooltest-probe
-          DELETE: 'false'
-          KEEP_WAVES: '2'
-        run: node scripts/ghcr-retention.mjs
-
-      - name: Real prune with the repo's own App token
+      - name: Prune to the newest 2 stacks with the repo's own App token
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_OWNER: ${{ github.repository_owner }}
@@ -45,9 +37,10 @@ jobs:
           DELETE: 'true'
           KEEP_WAVES: '2'
           PROTECT_RELEASE_TAGS: 'false'
+          WAVE_GAP_MINUTES: '1'
         run: node scripts/ghcr-retention.mjs
 
-      - name: Remaining versions
+      - name: Remaining tags
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
