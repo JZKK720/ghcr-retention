@@ -70,25 +70,40 @@ Two scheduled workflows run weekly; both default to a dry run.
 | `ghcr-retention.yml` | container image versions |
 | `actions-artifact-retention.yml` | Actions artifacts |
 
-Both need:
+### No PAT required for a repository's own packages
 
-- secret `GHCR_CLEANUP_PAT` — a PAT with `read:packages`, `delete:packages` and
-  `repo`. A workflow `GITHUB_TOKEN` is an App token and cannot see user-scoped
-  packages, so the GHCR job fails closed with an explicit message until this
-  secret exists.
-- variable `GC_ENABLE_DELETE=true` — second arming switch. Without it the jobs
-  stay dry runs even when dispatched with `delete: true`.
-- variables `GHCR_RETENTION_PACKAGES` / `ARTIFACT_RETENTION_REPOS` — default
-  target lists. `ALL` or empty means every container package.
+A repository's workflow `GITHUB_TOKEN` holds the **`admin` package role** for
+the packages that repository publishes. That role is enough to read and delete
+versions of user-scoped GHCR packages (`ghcr.io/<owner>/<name>`) through the
+user-scoped REST endpoint:
 
-The artifact job degrades gracefully: with no PAT it falls back to
-`GITHUB_TOKEN` and prunes only the repository it runs in.
+```
+DELETE /user/packages/container/<pkg>/versions/<id>   ->  204
+```
 
-### Stopping the backlog at the source
+Verified end to end with a plain App token and no personal access token:
 
-`reusable-prune.yml` is a `workflow_call` target: add it to the tail of any
-publish job so a repository prunes itself after every release instead of
-waiting for the weekly sweep.
+| Scenario | Result |
+| --- | --- |
+| throwaway package, 4 pushes, `keep-waves=2` | 20 versions → **6** |
+| `headroom` (real repo, real 216-version backlog) | 216 → **160**, 56 deleted |
+
+`GET /user/packages` (listing *every* package) is still App-token-inaccessible
+— it answers `400 Invalid argument`. So an App token can only manage packages
+it already knows by name, which is exactly what a publish workflow does.
+
+### The one case that still needs a PAT
+
+Sweeping **another** repository's packages from a central repo. Set
+`GHCR_CLEANUP_PAT` (classic, `read:packages` + `delete:packages`) if you want
+one repo to clean up everything. Without it, the scheduled job prunes only the
+packages named in `GHCR_RETENTION_PACKAGES`, using its own token, and says so
+in the log.
+
+### Wiring
+
+`reusable-prune.yml` is a `workflow_call` target — the cleanest form, when the
+calling repository can read this one:
 
 ```yaml
 jobs:
@@ -100,8 +115,30 @@ jobs:
     uses: JZKK720/ghcr-retention/.github/workflows/reusable-prune.yml@main
     with:
       packages: my-package-name
-    secrets: inherit
 ```
+
+Cross-repository `uses:` cannot reach a **private** repo from a **public fork**
+(verified: `workflow was not found`). In that case vendor the script instead:
+
+```yaml
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+          PACKAGES: my-package-name
+          DELETE: 'true'
+        run: node scripts/ghcr-retention.mjs
+```
+
+If `scripts/` is gitignored in that repo, `git add -f` it.
 
 ## History
 
@@ -111,7 +148,7 @@ aggressive pass, so a retired version can still be traced or rebuilt.
 ## Tests
 
 ```bash
-node --test scripts/
+node --test scripts/*.test.mjs
 ```
 
 The planner is pure, so these cover wave clustering, tag protection, the grace
